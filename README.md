@@ -30,7 +30,7 @@ A client-side, secure, zero-knowledge application for protecting your sensitive 
 
 ## Licensing
 
-This project is released under a dual-license model. Please see the `LICENSE.AGPL.md` and `NOTICE.md` files for full details.
+This project is released under a dual-license model. Please see the `LICENSE` and `LICENSE.AGPL.md` files for full details.
 
 -   **Open Source**: GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later).
 -   **Commercial**: A commercial license is also available. Please contact the author for more information.

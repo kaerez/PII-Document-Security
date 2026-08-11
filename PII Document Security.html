@@ -1,0 +1,2056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>PII Document Security</title>
+    <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        const { jsPDF } = window.jspdf;
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+        #toolbar {
+            background-color: #ffffff;
+            border-bottom: 1px solid #e5e7eb;
+            padding: 10px 20px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+            z-index: 10;
+            flex-shrink: 0;
+        }
+        #workspace {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+        }
+        @media (min-width: 768px) {
+            #workspace {
+                flex-direction: row;
+            }
+        }
+        #canvas-container {
+            flex-grow: 1;
+            overflow: auto;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background-color: #d1d5db;
+            padding: 10px;
+            position: relative;
+            touch-action: none; /* Prevent scroll while drawing on mobile */
+        }
+        #sidebar {
+            width: 100%;
+            height: 35vh;
+            background-color: #ffffff;
+            border-top: 1px solid #e5e7eb;
+            padding: 15px;
+            overflow-y: auto;
+            box-shadow: 0 -2px 4px rgba(0,0,0,0.05);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            z-index: 10;
+            flex-shrink: 0;
+        }
+        @media (min-width: 768px) {
+            #sidebar {
+                width: 320px;
+                height: auto;
+                border-top: none;
+                border-left: 1px solid #e5e7eb;
+                box-shadow: -2px 0 4px rgba(0,0,0,0.05);
+            }
+        }
+        
+        canvas {
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            background-color: white;
+            cursor: crosshair;
+            max-width: none;
+        }
+
+        .btn {
+            padding: 0.5rem 1rem; border-radius: 0.375rem; font-weight: 500; font-size: 0.875rem;
+            transition: background-color 150ms, border-color 150ms, color 150ms;
+            white-space: nowrap; border: none; cursor: pointer;
+        }
+        .btn:focus { outline: 2px solid transparent; outline-offset: 2px; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #2563eb; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        
+        .btn-primary { background-color: #2563eb; color: #ffffff; }
+        .btn-primary:hover:not(:disabled) { background-color: #1d4ed8; }
+        
+        .btn-secondary { background-color: #e5e7eb; color: #1f2937; }
+        .btn-secondary:hover:not(:disabled) { background-color: #d1d5db; }
+        
+        .btn-danger { background-color: #dc2626; color: #ffffff; }
+        .btn-danger:hover:not(:disabled) { background-color: #b91c1c; }
+
+        .tool-btn {
+            display: flex; align-items: center; justify-content: center;
+            padding: 0.5rem; width: 2.5rem; height: 2.5rem; border-radius: 0.375rem;
+            font-size: 0.875rem; font-weight: 500; border: 1px solid #d1d5db;
+            transition: background-color 150ms; flex-shrink: 0; background: white;
+            color: #374151; cursor: pointer;
+        }
+        .tool-btn:hover:not(:disabled) { background-color: #f3f4f6; }
+        .tool-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .tool-btn.active { background-color: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
+
+        .style-btn {
+            display: flex; align-items: center; justify-content: center;
+            padding: 0.375rem; border-radius: 0.25rem; font-size: 0.875rem; font-weight: 500;
+            border: 1px solid #d1d5db; transition: background-color 150ms;
+            background-color: #ffffff; color: #374151; cursor: pointer;
+        }
+        .style-btn:hover { background-color: #f3f4f6; }
+        .style-btn.active { background-color: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
+
+        .form-group { display: flex; flex-direction: column; gap: 0.25rem; }
+        label { font-size: 0.875rem; font-weight: 500; color: #374151; }
+        
+        input[type="color"], input[type="range"], input[type="number"], select, textarea {
+            margin-top: 0.25rem; display: block; width: 100%; border-radius: 0.375rem;
+            border: 1px solid #d1d5db; box-shadow: 0 1px 2px 0 rgba(0,0,0,0.05);
+            padding: 0.25rem; font-size: 0.875rem; box-sizing: border-box; background: white;
+        }
+        input[type="color"]:focus, input[type="range"]:focus, input[type="number"]:focus, select:focus, textarea:focus {
+            border-color: #3b82f6; outline: none; box-shadow: 0 0 0 1px #3b82f6;
+        }
+        input[type="checkbox"] { width: 1rem; height: 1rem; accent-color: #2563eb; cursor: pointer; }
+        input[type="file"] { display: none; }
+
+        /* --- Inline Tailwind Utilities Translation --- */
+        .flex { display: flex; } .flex-col { flex-direction: column; } .flex-row { flex-direction: row; }
+        .items-center { align-items: center; } .justify-center { justify-content: center; }
+        .justify-between { justify-content: space-between; } .justify-end { justify-content: flex-end; }
+        .gap-1 { gap: 0.25rem; } .gap-2 { gap: 0.5rem; } .gap-3 { gap: 0.75rem; } .gap-4 { gap: 1rem; }
+        .flex-grow { flex-grow: 1; } .flex-1 { flex: 1 1 0%; } .shrink-0 { flex-shrink: 0; }
+        
+        .p-1 { padding: 0.25rem; } .p-1\.5 { padding: 0.375rem; } .p-2 { padding: 0.5rem; } .p-3 { padding: 0.75rem; }
+        .px-2 { padding-left: 0.5rem; padding-right: 0.5rem; } .py-1 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+        .px-3 { padding-left: 0.75rem; padding-right: 0.75rem; } .py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+        .px-4 { padding-left: 1rem; padding-right: 1rem; }
+        .pb-2 { padding-bottom: 0.5rem; } .pb-3 { padding-bottom: 0.75rem; }
+        
+        .mt-1 { margin-top: 0.25rem; } .mt-2 { margin-top: 0.5rem; } .mt-3 { margin-top: 0.75rem; } .mt-4 { margin-top: 1rem; }
+        .mb-0 { margin-bottom: 0; } .mb-1 { margin-bottom: 0.25rem; } .mb-3 { margin-bottom: 0.75rem; } .mb-4 { margin-bottom: 1rem; }
+        .mx-2 { margin-left: 0.5rem; margin-right: 0.5rem; } .mr-2 { margin-right: 0.5rem; }
+
+        .w-4 { width: 1rem; } .h-4 { height: 1rem; } .w-10 { width: 2.5rem; } .h-10 { height: 2.5rem; }
+        .h-6 { height: 1.5rem; } .w-px { width: 1px; } .w-full { width: 100%; }
+        .w-16 { width: 4rem; } .w-20 { width: 5rem; } .w-40 { width: 10rem; }
+        .min-w-\[10px\] { min-width: 10px; } .max-h-64 { max-height: 16rem; }
+
+        .text-xs { font-size: 0.75rem; line-height: 1rem; } .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
+        .text-lg { font-size: 1.125rem; line-height: 1.75rem; }
+        .font-medium { font-weight: 500; } .font-semibold { font-weight: 600; } .font-bold { font-weight: 700; }
+        .text-center { text-align: center; } .text-left { text-align: left; } .text-right { text-align: right; }
+        .italic { font-style: italic; } .underline { text-decoration: underline; } .line-through { text-decoration: line-through; }
+        .whitespace-nowrap { white-space: nowrap; }
+
+        .bg-white { background-color: #ffffff; } .bg-gray-50 { background-color: #f9fafb; }
+        .bg-gray-100 { background-color: #f3f4f6; } .bg-gray-200 { background-color: #e5e7eb; }
+        .bg-gray-300 { background-color: #d1d5db; } .bg-blue-100 { background-color: #dbeafe; }
+        .bg-red-50 { background-color: #fef2f2; }
+        
+        .text-white { color: #ffffff; } .text-gray-500 { color: #6b7280; } .text-gray-600 { color: #4b5563; }
+        .text-gray-700 { color: #374151; } .text-gray-800 { color: #1f2937; }
+        .text-blue-600 { color: #2563eb; } .text-blue-700 { color: #1d4ed8; } .text-red-600 { color: #dc2626; }
+
+        .border { border-width: 1px; border-style: solid; } .border-b { border-bottom-width: 1px; border-bottom-style: solid; }
+        .border-r { border-right-width: 1px; border-right-style: solid; } .border-l-0 { border-left-width: 0px; }
+        .border-gray-200 { border-color: #e5e7eb; } .border-gray-300 { border-color: #d1d5db; }
+        .border-blue-500 { border-color: #3b82f6; } .border-red-200 { border-color: #fecaca; }
+
+        .rounded { border-radius: 0.25rem; } .rounded-md { border-radius: 0.375rem; }
+        .rounded-l-md { border-top-left-radius: 0.375rem; border-bottom-left-radius: 0.375rem; }
+        .rounded-r-md { border-top-right-radius: 0.375rem; border-bottom-right-radius: 0.375rem; }
+
+        .shadow-sm { box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05); }
+        .shadow-xl { box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04); }
+
+        .hidden { display: none; } .block { display: block; }
+        .absolute { position: absolute; } .relative { position: relative; }
+        .overflow-hidden { overflow: hidden; } .overflow-y-auto { overflow-y: auto; }
+        .z-50 { z-index: 50; } .z-10 { z-index: 10; }
+        .transition-colors { transition: background-color 150ms, border-color 150ms, color 150ms; }
+        
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .animate-spin { animation: spin 1s linear infinite; }
+        .focus\:z-10:focus { z-index: 10; }
+
+        .hover\:bg-gray-50:hover { background-color: #f9fafb; }
+        .hover\:bg-gray-100:hover { background-color: #f3f4f6; }
+        .hover\:bg-gray-300:hover { background-color: #d1d5db; }
+        .hover\:text-red-700:hover { color: #b91c1c; }
+        .hover\:bg-red-50:hover { background-color: #fef2f2; }
+        
+        @media (min-width: 640px) {
+            .sm\:inline { display: inline; }
+            .sm\:text-sm { font-size: 0.875rem; line-height: 1.25rem; }
+        }
+
+        #page-controls {
+            display: none;
+            align-items: center;
+            gap: 10px;
+        }
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.6);
+            justify-content: center; align-items: center;
+            z-index: 50;
+            backdrop-filter: blur(2px);
+        }
+        .modal-content {
+            background: white; padding: 24px; border-radius: 12px;
+            max-width: 400px; width: 90%; text-align: left;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+        }
+        
+        .panning-cursor {
+            cursor: grab !important;
+        }
+        .panning-cursor:active {
+            cursor: grabbing !important;
+        }
+    </style>
+</head>
+<body>
+    <div id="toolbar">
+        <input type="file" id="file-upload" accept=".png, .jpg, .jpeg, .bmp, .webp, .pdf">
+        <button class="btn btn-primary flex items-center gap-2" onclick="document.getElementById('file-upload').click()">
+            <i data-lucide="upload" class="w-4 h-4"></i> <span class="hidden sm:inline">Upload File</span>
+        </button>
+        
+        <div id="page-controls">
+            <button class="btn btn-secondary text-xs px-2 py-1" id="prev-page" disabled>&lt;</button>
+            <span id="page-info" class="text-sm">Page 1 / 1</span>
+            <button class="btn btn-secondary text-xs px-2 py-1" id="next-page" disabled>&gt;</button>
+        </div>
+
+        <div class="h-6 w-px bg-gray-300 mx-2 shrink-0"></div>
+
+        <button class="tool-btn active" data-tool="select" title="Select and move regions (V)"><i data-lucide="mouse-pointer-2"></i></button>
+        <button class="tool-btn" data-tool="crop" title="Draw region to keep (crops outside)"><i data-lucide="crop"></i></button>
+        <button class="tool-btn" data-tool="remove" title="Draw region to remove (white out)"><i data-lucide="eraser"></i></button>
+        <button class="tool-btn" data-tool="rect" title="Draw colored rectangle"><i data-lucide="square"></i></button>
+        <button class="tool-btn" data-tool="obfuscate" title="Draw pixelation or blur"><i data-lucide="eye-off"></i></button>
+        <button class="tool-btn" data-tool="text" title="Add custom or repetitive text"><i data-lucide="type"></i></button>
+        
+        <div class="h-6 w-px bg-gray-300 mx-2 shrink-0"></div>
+        <button class="tool-btn" id="undo-btn" disabled title="Undo last action (Ctrl+Z)"><i data-lucide="undo"></i></button>
+        <button class="tool-btn" id="redo-btn" disabled title="Redo action (Ctrl+Y)"><i data-lucide="redo"></i></button>
+        <button class="tool-btn text-red-600 hover:text-red-700 border-red-200 hover:bg-red-50" id="clear-btn" disabled title="Clear all drawn shapes on current page"><i data-lucide="trash-2"></i></button>
+        
+        <div class="flex-grow min-w-[10px]"></div>
+
+        <input type="file" id="template-upload" accept=".yaml,.yml" style="display: none;">
+        <div class="flex items-center border border-gray-300 rounded-md bg-gray-200 shrink-0 mr-2">
+            <button class="flex items-center gap-2 px-3 py-2 text-xs font-medium text-gray-800 hover:bg-gray-300 transition-colors rounded-l-md border-r border-gray-300" id="save-template-btn" title="Save current shapes as a YAML template">
+                <i data-lucide="save" class="w-4 h-4"></i> Template
+            </button>
+            <button class="flex items-center justify-center px-2 py-2 text-gray-800 hover:bg-gray-300 transition-colors rounded-r-md" onclick="document.getElementById('template-upload').click()" title="Load YAML template">
+                <i data-lucide="folder-open" class="w-4 h-4"></i>
+            </button>
+        </div>
+
+        <button class="btn btn-primary flex items-center gap-2" id="download-btn-trigger" disabled>
+            <i data-lucide="download" class="w-4 h-4"></i> Download
+        </button>
+    </div>
+
+    <div id="workspace">
+        <div id="canvas-container">
+            <canvas id="main-canvas"></canvas>
+            <div id="no-file-msg" class="absolute text-gray-500 font-medium">Upload a file to begin PII redaction</div>
+        </div>
+        
+        <div id="sidebar">
+            <h3 class="font-bold text-lg border-b pb-2">Properties</h3>
+            
+            <div id="props-redaction-type" class="hidden flex-col gap-2 mt-3 pb-3 border-b border-gray-200">
+                <label class="font-semibold text-sm text-gray-700">Shape Type</label>
+                <div class="flex rounded-md shadow-sm">
+                    <button id="type-btn-rect" class="flex-1 py-1.5 px-2 text-sm font-medium border border-gray-300 rounded-l-md bg-white hover:bg-gray-50 focus:z-10 transition-colors">Solid Box</button>
+                    <button id="type-btn-obfuscate" class="flex-1 py-1.5 px-2 text-sm font-medium border border-l-0 border-gray-300 rounded-r-md bg-white hover:bg-gray-50 focus:z-10 transition-colors">Obfuscation</button>
+                </div>
+            </div>
+
+            <div id="props-general" class="text-sm text-gray-500 italic mt-2">
+                Select a tool or an existing shape to see its properties here.
+            </div>
+
+            <div id="props-rect" class="hidden flex-col gap-3 mt-2">
+                <h4 class="font-semibold text-sm text-gray-700">Rectangle Properties</h4>
+                <div class="form-group">
+                    <label>Fill Color (Opaque Only)</label>
+                    <input type="color" id="rect-fill-color" value="#000000">
+                </div>
+                <div class="form-group">
+                    <label>Border Color</label>
+                    <div class="flex items-center gap-2">
+                        <input type="color" id="rect-border-color" value="#ff0000" class="flex-grow">
+                        <input type="checkbox" id="rect-border-transparent" class="ml-2" checked> <span class="text-xs">None</span>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="flex justify-between">
+                        <span>Border Opacity</span>
+                    </label>
+                    <div class="flex items-center gap-2">
+                        <input type="range" id="rect-border-opacity" min="0" max="100" value="100" class="flex-grow">
+                        <input type="number" id="rect-border-opacity-num" value="100" min="0" max="100" class="w-16 border rounded p-1 text-sm text-right">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Border Width</label>
+                    <div class="flex items-center gap-2">
+                        <input type="range" id="rect-border-width" min="1" max="20" value="2" class="flex-grow">
+                        <input type="number" id="rect-border-width-num" value="2" min="1" max="50" class="w-16 border rounded p-1 text-sm text-right">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Border Style</label>
+                    <select id="rect-border-style" class="border rounded p-1">
+                        <option value="solid">Solid</option>
+                        <option value="dashed">Dashed</option>
+                        <option value="dotted">Dotted</option>
+                    </select>
+                </div>
+                <button id="delete-rect-btn" class="btn btn-danger mt-4 hidden">Delete Selected (Del)</button>
+            </div>
+
+            <div id="props-obfuscate" class="hidden flex-col gap-3 mt-2">
+                <h4 class="font-semibold text-sm text-gray-700">Obfuscation Properties</h4>
+                <div class="form-group">
+                    <label>Method</label>
+                    <select id="obfuscate-method" class="border rounded p-1">
+                        <option value="pixelate">Pixelate</option>
+                        <option value="blur">Blur</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Intensity / Size</label>
+                    <div class="flex items-center gap-2">
+                        <input type="range" id="obfuscate-size" min="2" max="100" value="23" class="flex-grow">
+                        <input type="number" id="obfuscate-size-num" value="23" min="2" max="200" class="w-16 border rounded p-1 text-sm text-right">
+                    </div>
+                </div>
+                <button id="delete-obfuscate-btn" class="btn btn-danger mt-4 hidden">Delete Selected (Del)</button>
+            </div>
+
+            <div id="props-text" class="hidden flex-col gap-3 mt-2">
+                <h4 class="font-semibold text-sm text-gray-700">Text Properties</h4>
+                <div class="form-group w-full">
+                    <label>Text Content</label>
+                    <textarea id="text-content" rows="3" class="w-full border border-gray-300 rounded-md p-2 text-sm shadow-sm" style="box-sizing: border-box; width: 100%; min-height: 70px;" placeholder="Enter text here..."></textarea>
+                </div>
+                <div class="flex gap-2">
+                    <div class="form-group flex-1">
+                        <label>Font</label>
+                        <select id="text-font">
+                            <optgroup label="Sans-Serif">
+                                <option value="'Open Sans', sans-serif">Open Sans</option>
+                                <option value="'Inter', sans-serif">Inter</option>
+                                <option value="'Roboto', sans-serif">Roboto</option>
+                                <option value="'Lato', sans-serif">Lato</option>
+                                <option value="'Montserrat', sans-serif">Montserrat</option>
+                                <option value="'Oswald', sans-serif">Oswald</option>
+                                <option value="Arial, sans-serif">Arial</option>
+                                <option value="Verdana, sans-serif">Verdana</option>
+                            </optgroup>
+                            <optgroup label="Serif">
+                                <option value="'Times New Roman', serif">Times New Roman</option>
+                                <option value="'Georgia', serif">Georgia</option>
+                                <option value="'Merriweather', serif">Merriweather</option>
+                                <option value="'Playfair Display', serif">Playfair</option>
+                            </optgroup>
+                            <optgroup label="Monospace">
+                                <option value="'Courier New', monospace">Courier</option>
+                                <option value="'Source Code Pro', monospace">Source Code Pro</option>
+                                <option value="'Roboto Mono', monospace">Roboto Mono</option>
+                            </optgroup>
+                            <optgroup label="Display/Other">
+                                <option value="'Comic Sans MS', cursive">Comic Sans</option>
+                                <option value="'Impact', sans-serif">Impact</option>
+                                <option value="'Caveat', cursive">Caveat</option>
+                            </optgroup>
+                        </select>
+                    </div>
+                    <div class="form-group w-20">
+                        <label>Size</label>
+                        <input type="number" id="text-size" value="24" min="8" max="200">
+                    </div>
+                </div>
+
+                <div class="flex gap-1 justify-between mb-1 mt-1">
+                    <button class="style-btn flex-1" id="btn-style-bold" title="Bold"><b>B</b></button>
+                    <button class="style-btn flex-1 italic" id="btn-style-italic" title="Italic"><i>I</i></button>
+                    <button class="style-btn flex-1 underline" id="btn-style-underline" title="Underline"><u>U</u></button>
+                    <button class="style-btn flex-1 line-through" id="btn-style-strikethrough" title="Strikethrough">S</button>
+                </div>
+                
+                <div class="form-group">
+                    <label>Text Case</label>
+                    <select id="text-case">
+                        <option value="none">Original</option>
+                        <option value="upper">UPPERCASE</option>
+                        <option value="lower">lowercase</option>
+                    </select>
+                </div>
+
+                <div class="flex gap-2 mt-2">
+                    <div class="form-group flex-1">
+                        <label>Color</label>
+                        <input type="color" id="text-color" value="#ffffff">
+                    </div>
+                    <div class="form-group flex-1">
+                        <label>Align</label>
+                        <select id="text-align">
+                            <option value="left">Left</option>
+                            <option value="center">Center</option>
+                            <option value="right">Right</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-group mt-2">
+                    <label class="flex justify-between">
+                        <span>Opacity</span>
+                    </label>
+                    <div class="flex items-center gap-2">
+                        <input type="range" id="text-opacity" min="0" max="100" value="100" class="flex-grow">
+                        <input type="number" id="text-opacity-num" value="100" min="0" max="100" class="w-16 border rounded p-1 text-sm text-right">
+                    </div>
+                </div>
+
+                <div class="form-group flex flex-row items-center gap-2 mt-2">
+                    <input type="checkbox" id="text-rtl" class="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500">
+                    <label for="text-rtl" class="mb-0">Right-to-Left (RTL)</label>
+                </div>
+
+                <div class="form-group flex flex-row items-center gap-2 mt-2">
+                    <input type="checkbox" id="text-repetitive" class="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500">
+                    <label for="text-repetitive" class="mb-0 font-bold">Repetitive Pattern</label>
+                </div>
+
+                <div id="text-repetitive-options" class="hidden flex-col gap-3 p-3 bg-gray-50 rounded border border-gray-200 mt-2">
+                    <div class="form-group">
+                        <label>Spacing</label>
+                        <div class="flex items-center gap-2">
+                            <input type="range" id="text-spacing" min="0" max="100" value="20" class="flex-grow">
+                            <input type="number" id="text-spacing-num" value="20" min="0" max="200" class="w-16 border rounded p-1 text-sm text-right">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Angle</label>
+                        <div class="flex items-center gap-2">
+                            <input type="range" id="text-angle" min="-90" max="90" value="0" class="flex-grow">
+                            <input type="number" id="text-angle-num" value="0" min="-180" max="180" class="w-16 border rounded p-1 text-sm text-right">
+                        </div>
+                    </div>
+                    <button id="text-fullpage-btn" class="btn btn-secondary w-full text-xs py-1.5 mt-1">Apply to Full Page</button>
+                </div>
+
+                <button id="delete-text-btn" class="btn btn-danger mt-4 hidden">Delete Selected (Del)</button>
+            </div>
+            
+            <div class="mt-auto pt-6 text-center text-xs text-gray-400">
+                &copy; KSEC - Erez Kalman
+            </div>
+        </div>
+    </div>
+
+    <!-- Download Modal -->
+    <div id="download-modal" class="modal">
+        <div class="modal-content">
+            <h3 class="text-lg font-bold mb-4">Download Options</h3>
+            <div class="flex flex-col gap-4">
+                <div class="form-group">
+                    <label>Format</label>
+                    <select id="download-format">
+                        <option value="pdf">PDF (Flattened)</option>
+                        <option value="png">PNG</option>
+                        <option value="jpeg">JPG / JPEG</option>
+                        <option value="webp">WebP</option>
+                    </select>
+                </div>
+                
+                <div class="form-group" id="download-pages-group" style="display: none;">
+                    <label>Pages to Export (PDF Only)</label>
+                    <input type="text" id="download-pages" placeholder="e.g. 1, 3-5, all" value="all">
+                    <p class="text-xs text-gray-500">Leave as 'all' or enter ranges (e.g. 1, 3, 5-7)</p>
+                </div>
+
+                <div class="form-group">
+                    <label class="flex justify-between">
+                        <span>Quality / Compression</span>
+                    </label>
+                    <div class="flex items-center gap-2">
+                        <input type="range" id="download-quality" min="0.1" max="1.0" step="0.1" value="0.8" class="flex-grow">
+                        <input type="number" id="download-quality-num" value="80" min="10" max="100" step="10" class="w-16 border rounded p-1 text-sm text-right">
+                        <span class="text-sm text-gray-600">%</span>
+                    </div>
+                    <p class="text-xs text-gray-500">Lower quality reduces file size but may impact readability.</p>
+                </div>
+                <div class="flex justify-end gap-3 mt-4">
+                    <button class="btn btn-secondary" onclick="document.getElementById('download-modal').style.display='none'">Cancel</button>
+                    <button class="btn btn-primary" id="execute-download-btn">Download Now</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- OCR Language Modal -->
+    <div id="ocr-lang-modal" class="modal">
+        <div class="modal-content">
+            <h3 class="text-lg font-bold mb-4">OCR Languages</h3>
+            <p class="text-xs text-gray-500 mb-3">Select languages to download and use for Auto-Detect.</p>
+            <div id="ocr-lang-list" class="flex flex-col gap-2 max-h-64 overflow-y-auto mb-4 border border-gray-200 p-2 rounded-md">
+                <!-- JS populated -->
+            </div>
+            <div class="flex justify-end mt-4">
+                <button class="btn btn-primary" onclick="document.getElementById('ocr-lang-modal').style.display='none'">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Context Menu -->
+    <div id="context-menu" class="hidden absolute bg-white shadow-xl border border-gray-200 rounded-md py-1 z-50 text-sm w-40 overflow-hidden">
+        <button id="menu-front" class="w-full text-left px-4 py-2 hover:bg-gray-100 flex items-center gap-2"><i data-lucide="bring-to-front" class="w-4 h-4"></i> Bring to Front</button>
+        <button id="menu-back" class="w-full text-left px-4 py-2 hover:bg-gray-100 flex items-center gap-2"><i data-lucide="send-to-back" class="w-4 h-4"></i> Send to Back</button>
+    </div>
+
+    <script>
+        // Initialize Icons
+        lucide.createIcons();
+
+        // --- State ---
+        let currentFile = null;
+        let isPdf = false;
+        let pdfDoc = null;
+        let pageNum = 1;
+        let pageRendering = false;
+        let pageNumPending = null;
+        let originalImage = null;
+        
+        let baseImageData = null; 
+
+        // Shapes array: { id, type, x, y, w, h, props, page }
+        let shapes = [];
+        let undoStack = []; // Stores stringified shapes array
+        let redoStack = []; // Stores stringified shapes array
+        let clipboardShape = null;
+        let stateBeforeAction = null; // Temporary state holder for undo logic
+
+        let currentTool = 'select'; 
+        let isDrawing = false;
+        let startX, startY;
+        let currentShape = null; 
+        let selectedShapeId = null;
+
+        let scale = 1; 
+        let userZoom = 1.0;
+
+        // Panning state
+        let isSpaceDown = false;
+        let isPanning = false;
+        let panStartX, panStartY, scrollStartX, scrollStartY;
+
+        // Resizing state
+        let isResizing = false;
+        let resizeHandle = null; 
+        const HANDLE_SIZE = 10;
+
+        // Context Menu state
+        let contextMenuTargetId = null;
+
+        // --- UI Elements ---
+        const ui = {
+            tools: document.querySelectorAll('.tool-btn[data-tool]'),
+            propsGeneral: document.getElementById('props-general'),
+            propsRect: document.getElementById('props-rect'),
+            propsObfuscate: document.getElementById('props-obfuscate'),
+            propsText: document.getElementById('props-text'),
+            noFileMsg: document.getElementById('no-file-msg'),
+            pageControls: document.getElementById('page-controls'),
+            pageInfo: document.getElementById('page-info'),
+            btnPrev: document.getElementById('prev-page'),
+            btnNext: document.getElementById('next-page'),
+            btnUndo: document.getElementById('undo-btn'),
+            btnRedo: document.getElementById('redo-btn'),
+            btnClear: document.getElementById('clear-btn'),
+            btnDownloadTrigger: document.getElementById('download-btn-trigger'),
+            btnSaveTemplate: document.getElementById('save-template-btn'),
+            modal: document.getElementById('download-modal'),
+            formatSelect: document.getElementById('download-format'),
+            qualitySlider: document.getElementById('download-quality'),
+            qualityNum: document.getElementById('download-quality-num'),
+            btnExecuteDownload: document.getElementById('execute-download-btn')
+        };
+        
+        let canvas = document.getElementById('main-canvas');
+        let ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+        // --- Keyboard Shortcuts ---
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
+                e.preventDefault();
+                isSpaceDown = true;
+                document.getElementById('canvas-container').classList.add('panning-cursor');
+                return;
+            }
+
+            const tag = e.target.tagName.toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+
+            if (e.ctrlKey || e.metaKey) {
+                if (e.key === 'z') {
+                    e.preventDefault(); undoLastAction();
+                } else if (e.key === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z')) {
+                    e.preventDefault(); redoLastAction();
+                } else if (e.key === 'c') {
+                    e.preventDefault();
+                    if (selectedShapeId) {
+                        clipboardShape = JSON.parse(JSON.stringify(shapes.find(s => s.id === selectedShapeId)));
+                    }
+                } else if (e.key === 'v') {
+                    e.preventDefault();
+                    if (clipboardShape) {
+                        stateBeforeAction = JSON.stringify(shapes);
+                        const newShape = {
+                            ...clipboardShape,
+                            id: Date.now().toString(),
+                            x: clipboardShape.x + 20,
+                            y: clipboardShape.y + 20
+                        };
+                        shapes.push(newShape);
+                        
+                        undoStack.push(stateBeforeAction);
+                        redoStack = []; 
+                        stateBeforeAction = null;
+                        
+                        updateUndoRedoUI();
+                        switchToSelectTool(newShape.id);
+                    }
+                }
+            } else if (e.key === 'Delete' || e.key === 'Backspace') {
+                if (selectedShapeId) {
+                    e.preventDefault(); deleteSelectedShape();
+                }
+            }
+        });
+
+        // Global property state saving
+        const sidebarInputs = document.querySelectorAll('#sidebar input, #sidebar select, #sidebar textarea');
+        sidebarInputs.forEach(input => {
+            const saveInitState = () => { if (stateBeforeAction === null) stateBeforeAction = JSON.stringify(shapes); };
+            input.addEventListener('focus', saveInitState);
+            input.addEventListener('mousedown', saveInitState);
+            input.addEventListener('change', () => {
+                if (stateBeforeAction !== null && stateBeforeAction !== JSON.stringify(shapes)) {
+                    undoStack.push(stateBeforeAction);
+                    redoStack = [];
+                    updateUndoRedoUI();
+                }
+                stateBeforeAction = null;
+            });
+        });
+
+        // Properties bindings (Rect)
+        document.getElementById('rect-fill-color').addEventListener('input', updateSelectedShape);
+        document.getElementById('rect-border-color').addEventListener('input', updateSelectedShape);
+        document.getElementById('rect-border-transparent').addEventListener('change', updateSelectedShape);
+        
+        document.getElementById('rect-border-opacity').addEventListener('input', (e) => {
+            document.getElementById('rect-border-opacity-num').value = e.target.value;
+            updateSelectedShape();
+        });
+        document.getElementById('rect-border-opacity-num').addEventListener('input', (e) => {
+            document.getElementById('rect-border-opacity').value = e.target.value;
+            updateSelectedShape();
+        });
+
+        document.getElementById('rect-border-width').addEventListener('input', (e) => {
+            document.getElementById('rect-border-width-num').value = e.target.value;
+            updateSelectedShape();
+        });
+        document.getElementById('rect-border-width-num').addEventListener('input', (e) => {
+            document.getElementById('rect-border-width').value = e.target.value;
+            updateSelectedShape();
+        });
+        
+        document.getElementById('rect-border-style').addEventListener('change', updateSelectedShape);
+        
+        // Properties bindings (Obfuscate)
+        document.getElementById('obfuscate-method').addEventListener('change', updateSelectedShape);
+        document.getElementById('obfuscate-size').addEventListener('input', (e) => {
+            document.getElementById('obfuscate-size-num').value = e.target.value;
+            updateSelectedShape();
+        });
+        document.getElementById('obfuscate-size-num').addEventListener('input', (e) => {
+            document.getElementById('obfuscate-size').value = e.target.value;
+            updateSelectedShape();
+        });
+
+        // Properties bindings (Text)
+        document.getElementById('text-content').addEventListener('input', function(e) {
+            enforceRtlText(this);
+            updateSelectedShape();
+        });
+        
+        ['text-font', 'text-size', 'text-color', 'text-align', 'text-case'].forEach(id => {
+            document.getElementById(id).addEventListener('input', updateSelectedShape);
+        });
+
+        // Load font dynamically if it's a Google Font
+        document.getElementById('text-font').addEventListener('change', (e) => {
+            const fontVal = e.target.value;
+            if (fontVal.includes("'")) {
+                const fontName = fontVal.split("'")[1];
+                const linkId = 'font-' + fontName.replace(/\s+/g, '-');
+                if (!document.getElementById(linkId)) {
+                    const link = document.createElement('link');
+                    link.id = linkId;
+                    link.href = `https://fonts.googleapis.com/css2?family=${fontName.replace(/\s+/g, '+')}:ital,wght@0,400;0,700;1,400;1,700&display=swap`;
+                    link.rel = 'stylesheet';
+                    document.head.appendChild(link);
+                    // Force a redraw after a slight delay to allow font loading
+                    setTimeout(redrawCanvas, 500); 
+                }
+            }
+        });
+
+        ['btn-style-bold', 'btn-style-italic', 'btn-style-underline', 'btn-style-strikethrough'].forEach(id => {
+            document.getElementById(id).addEventListener('click', (e) => {
+                e.currentTarget.classList.toggle('active');
+                updateSelectedShape();
+            });
+        });
+
+        document.getElementById('text-opacity').addEventListener('input', (e) => {
+            document.getElementById('text-opacity-num').value = e.target.value;
+            updateSelectedShape();
+        });
+        document.getElementById('text-opacity-num').addEventListener('input', (e) => {
+            document.getElementById('text-opacity').value = e.target.value;
+            updateSelectedShape();
+        });
+        document.getElementById('text-repetitive').addEventListener('change', (e) => {
+            document.getElementById('text-repetitive-options').style.display = e.target.checked ? 'flex' : 'none';
+            updateSelectedShape();
+        });
+        document.getElementById('text-spacing').addEventListener('input', (e) => {
+            document.getElementById('text-spacing-num').value = e.target.value;
+            updateSelectedShape();
+        });
+        document.getElementById('text-spacing-num').addEventListener('input', (e) => {
+            document.getElementById('text-spacing').value = e.target.value;
+            updateSelectedShape();
+        });
+        document.getElementById('text-angle').addEventListener('input', (e) => {
+            document.getElementById('text-angle-num').value = e.target.value;
+            updateSelectedShape();
+        });
+        document.getElementById('text-angle-num').addEventListener('input', (e) => {
+            document.getElementById('text-angle').value = e.target.value;
+            updateSelectedShape();
+        });
+
+        function enforceRtlText(el) {
+            let isRtl = document.getElementById('text-rtl').checked;
+            let val = el.value;
+            let start = el.selectionStart;
+            
+            if (isRtl) {
+                // Strip existing invisible RLM marks and rebuild around spaces to preserve cursor
+                let beforeCursor = val.substring(0, start).replace(/\u200F/g, '');
+                let afterCursor = val.substring(start).replace(/\u200F/g, '');
+                
+                let processedBefore = beforeCursor.replace(/ /g, ' \u200F');
+                let processedAfter = afterCursor.replace(/ /g, ' \u200F');
+                
+                let newVal = processedBefore + processedAfter;
+                if (val !== newVal) {
+                    el.value = newVal;
+                    el.setSelectionRange(processedBefore.length, processedBefore.length);
+                }
+            } else {
+                let newVal = val.replace(/\u200F/g, '');
+                if (val !== newVal) {
+                    let cursorObj = start - (val.substring(0, start).match(/\u200F/g) || []).length;
+                    el.value = newVal;
+                    el.setSelectionRange(cursorObj, cursorObj);
+                }
+            }
+        }
+
+        document.getElementById('text-rtl').addEventListener('change', (e) => {
+            document.getElementById('text-content').dir = e.target.checked ? 'rtl' : 'ltr';
+            enforceRtlText(document.getElementById('text-content'));
+            updateSelectedShape();
+        });
+        
+        document.getElementById('text-fullpage-btn').addEventListener('click', () => {
+            if (selectedShapeId) {
+                stateBeforeAction = JSON.stringify(shapes);
+                const shape = shapes.find(s => s.id === selectedShapeId);
+                if (shape && shape.type === 'text') {
+                    shape.x = 0; shape.y = 0;
+                    shape.w = canvas.width; shape.h = canvas.height;
+                    
+                    undoStack.push(stateBeforeAction);
+                    redoStack = []; updateUndoRedoUI(); stateBeforeAction = null;
+                    
+                    redrawCanvas();
+                }
+            } else if (currentTool === 'text' && !selectedShapeId) {
+                const props = getTextProps();
+                if(!props.text) { alert("Please enter text content first"); return; }
+                
+                stateBeforeAction = JSON.stringify(shapes);
+                const newShape = {
+                    id: Date.now().toString(), type: 'text',
+                    x: 0, y: 0, w: canvas.width, h: canvas.height,
+                    props: props, page: pageNum
+                };
+                shapes.push(newShape);
+                
+                undoStack.push(stateBeforeAction);
+                redoStack = []; updateUndoRedoUI(); stateBeforeAction = null;
+                
+                switchToSelectTool(newShape.id);
+            }
+        });
+
+        document.getElementById('download-quality').addEventListener('input', (e) => {
+            document.getElementById('download-quality-num').value = Math.round(e.target.value * 100);
+        });
+        
+        document.getElementById('download-quality-num').addEventListener('input', (e) => {
+            document.getElementById('download-quality').value = e.target.value / 100;
+        });
+
+        // Delete buttons
+        document.getElementById('delete-rect-btn').addEventListener('click', deleteSelectedShape);
+        document.getElementById('delete-obfuscate-btn').addEventListener('click', deleteSelectedShape);
+        document.getElementById('delete-text-btn').addEventListener('click', deleteSelectedShape);
+
+        document.getElementById('type-btn-rect').addEventListener('click', () => changeShapeType('rect'));
+        document.getElementById('type-btn-obfuscate').addEventListener('click', () => changeShapeType('obfuscate'));
+
+        // --- Toolbar & Canvas Event Listeners ---
+        document.getElementById('file-upload').addEventListener('change', handleFileUpload);
+        document.getElementById('template-upload').addEventListener('change', loadTemplate);
+        
+        ui.btnUndo.addEventListener('click', undoLastAction);
+        ui.btnRedo.addEventListener('click', redoLastAction);
+        ui.btnClear.addEventListener('click', clearCurrentPage);
+        ui.btnSaveTemplate.addEventListener('click', saveTemplate);
+
+        ui.btnDownloadTrigger.addEventListener('click', () => { 
+            document.getElementById('download-pages-group').style.display = isPdf ? 'flex' : 'none';
+            ui.modal.style.display = 'flex'; 
+        });
+        ui.btnExecuteDownload.addEventListener('click', handleDownload);
+        ui.btnPrev.addEventListener('click', onPrevPage);
+        ui.btnNext.addEventListener('click', onNextPage);
+        
+        ui.tools.forEach(btn => {
+            btn.addEventListener('click', () => {
+                switchToSelectTool(null, btn.dataset.tool);
+            });
+        });
+
+        // Drawing / Interaction Events
+        canvas.addEventListener('mousedown', handleMouseDown);
+        canvas.addEventListener('mousemove', handleMouseMove);
+        window.addEventListener('mouseup', handleMouseUp); // bound to window to catch releases outside canvas
+        
+        canvas.addEventListener('touchstart', handleTouchStart, {passive: false});
+        canvas.addEventListener('touchmove', handleTouchMove, {passive: false});
+        window.addEventListener('touchend', handleMouseUp);
+
+        // Zoom (Ctrl + Wheel)
+        canvas.addEventListener('wheel', (e) => {
+            if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                const zoomFactor = 1.1;
+                if (e.deltaY < 0) userZoom *= zoomFactor;
+                else userZoom /= zoomFactor;
+                
+                userZoom = Math.max(0.1, Math.min(userZoom, 5.0)); // Clamp zoom between 10% and 500%
+                updateCanvasDisplaySize();
+            }
+        }, {passive: false});
+
+        // Global spacebar keyup for ending pan mode
+        document.addEventListener('keyup', (e) => {
+            if (e.code === 'Space') {
+                isSpaceDown = false;
+                document.getElementById('canvas-container').classList.remove('panning-cursor');
+            }
+        });
+
+        // Context Menu (Right Click) Layer Management
+        canvas.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            if (currentTool !== 'select') return;
+            const pos = getMousePos(e);
+            let clickedShape = null;
+            const currentPageShapes = shapes.filter(s => s.page === pageNum);
+            
+            for (let i = currentPageShapes.length - 1; i >= 0; i--) {
+                const s = getNorm(currentPageShapes[i]);
+                if (pos.x >= s.x && pos.x <= s.x + s.w && pos.y >= s.y && pos.y <= s.y + s.h) {
+                    clickedShape = currentPageShapes[i]; break;
+                }
+            }
+            
+            if (clickedShape) {
+                contextMenuTargetId = clickedShape.id;
+                selectedShapeId = clickedShape.id;
+                updatePropsUI();
+                redrawCanvas();
+                
+                const menu = document.getElementById('context-menu');
+                menu.style.display = 'block';
+                menu.style.left = e.pageX + 'px';
+                menu.style.top = e.pageY + 'px';
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#context-menu')) {
+                document.getElementById('context-menu').style.display = 'none';
+            }
+        });
+        
+        document.getElementById('menu-front').addEventListener('click', () => {
+            if (!contextMenuTargetId) return;
+            stateBeforeAction = JSON.stringify(shapes);
+            const idx = shapes.findIndex(s => s.id === contextMenuTargetId);
+            if (idx > -1) {
+                const shape = shapes.splice(idx, 1)[0];
+                shapes.push(shape); // Push to end (top layer)
+                undoStack.push(stateBeforeAction); redoStack = []; updateUndoRedoUI(); redrawCanvas();
+            }
+            document.getElementById('context-menu').style.display = 'none';
+        });
+
+        document.getElementById('menu-back').addEventListener('click', () => {
+            if (!contextMenuTargetId) return;
+            stateBeforeAction = JSON.stringify(shapes);
+            const idx = shapes.findIndex(s => s.id === contextMenuTargetId);
+            if (idx > -1) {
+                const shape = shapes.splice(idx, 1)[0];
+                const firstIdx = shapes.findIndex(s => s.page === pageNum);
+                if (firstIdx > -1) shapes.splice(firstIdx, 0, shape); // Insert at start of current page layers
+                else shapes.unshift(shape);
+                
+                undoStack.push(stateBeforeAction); redoStack = []; updateUndoRedoUI(); redrawCanvas();
+            }
+            document.getElementById('context-menu').style.display = 'none';
+        });
+
+
+        // Helper
+        function hexToRgba(hex, opacityPercentage) {
+            const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+            if (!result) return hex;
+            const r = parseInt(result[1], 16);
+            const g = parseInt(result[2], 16);
+            const b = parseInt(result[3], 16);
+            return `rgba(${r}, ${g}, ${b}, ${opacityPercentage / 100})`;
+        }
+
+        // --- File Handling ---
+        async function handleFileUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            currentFile = file;
+            isPdf = file.type === 'application/pdf';
+            
+            // Persist shapes across uploads. 
+            // If new file is an image (1 page), safely move any multi-page shapes to page 1.
+            if (!isPdf) {
+                shapes.forEach(s => s.page = 1);
+            }
+
+            redoStack = [];
+            selectedShapeId = null;
+            pageNum = 1;
+            userZoom = 1.0;
+            ui.noFileMsg.style.display = 'none';
+            updateUndoRedoUI();
+            ui.btnClear.disabled = false;
+            ui.btnDownloadTrigger.disabled = false;
+
+            if (isPdf) {
+                ui.pageControls.style.display = 'flex';
+                const fileReader = new FileReader();
+                fileReader.onload = async function() {
+                    const typedarray = new Uint8Array(this.result);
+                    try {
+                        pdfDoc = await pdfjsLib.getDocument(typedarray).promise;
+                        updatePageInfo();
+                        renderPage(pageNum);
+                    } catch (error) {
+                        alert("Error loading PDF");
+                        console.error(error);
+                    }
+                };
+                fileReader.readAsArrayBuffer(file);
+            } else {
+                ui.pageControls.style.display = 'none';
+                pdfDoc = null;
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    originalImage = new Image();
+                    originalImage.onload = function() {
+                        setupCanvasForImage(originalImage.width, originalImage.height);
+                        renderImage();
+                    }
+                    originalImage.src = event.target.result;
+                }
+                reader.readAsDataURL(file);
+            }
+        }
+
+        // --- PDF Rendering ---
+        function renderPage(num) {
+            pageRendering = true;
+            pdfDoc.getPage(num).then(function(page) {
+                const viewport = page.getViewport({scale: 1.5});
+                setupCanvasForImage(viewport.width, viewport.height);
+
+                const renderContext = { canvasContext: ctx, viewport: viewport };
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                const renderTask = page.render(renderContext);
+                renderTask.promise.then(function() {
+                    pageRendering = false;
+                    baseImageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    redrawCanvas();
+                    if (pageNumPending !== null) {
+                        renderPage(pageNumPending);
+                        pageNumPending = null;
+                    }
+                });
+            });
+            updatePageInfo();
+        }
+
+        function queueRenderPage(num) {
+            if (pageRendering) pageNumPending = num;
+            else renderPage(num);
+        }
+
+        function onPrevPage() { if (pageNum > 1) { pageNum--; queueRenderPage(pageNum); } }
+        function onNextPage() { if (pageNum < pdfDoc.numPages) { pageNum++; queueRenderPage(pageNum); } }
+
+        function updatePageInfo() {
+            if(pdfDoc) {
+                ui.pageInfo.textContent = `Page ${pageNum} / ${pdfDoc.numPages}`;
+                ui.btnPrev.disabled = pageNum <= 1;
+                ui.btnNext.disabled = pageNum >= pdfDoc.numPages;
+                
+                if(pdfDoc.numPages > 1) {
+                    ui.formatSelect.value = 'pdf';
+                    Array.from(ui.formatSelect.options).forEach(opt => {
+                        if(opt.value !== 'pdf') opt.disabled = true;
+                    });
+                } else {
+                    Array.from(ui.formatSelect.options).forEach(opt => opt.disabled = false);
+                }
+            }
+        }
+
+        // --- Image Rendering ---
+        function setupCanvasForImage(width, height) {
+            canvas.width = width; canvas.height = height;
+            updateCanvasDisplaySize();
+        }
+
+        function updateCanvasDisplaySize() {
+            if (!canvas.width) return;
+            const container = document.getElementById('canvas-container');
+            const cw = container.clientWidth - 20;
+            const ch = container.clientHeight - 20;
+            const ratio = Math.min(cw / canvas.width, ch / canvas.height);
+            
+            scale = (ratio < 1 ? ratio : 1) * userZoom; 
+            canvas.style.width = (canvas.width * scale) + 'px';
+            canvas.style.height = (canvas.height * scale) + 'px';
+        }
+
+        function renderImage() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(originalImage, 0, 0, canvas.width, canvas.height);
+            baseImageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            redrawCanvas();
+        }
+
+        function switchToSelectTool(shapeId = null, toolForce = 'select') {
+            currentTool = toolForce;
+            ui.tools.forEach(b => {
+                if(b.dataset.tool === toolForce) b.classList.add('active');
+                else b.classList.remove('active');
+            });
+            selectedShapeId = shapeId;
+            updatePropsUI();
+            redrawCanvas();
+        }
+
+        // --- Canvas Interactions ---
+        function getMousePos(evt) {
+            const rect = canvas.getBoundingClientRect();
+            let clientX = evt.clientX; let clientY = evt.clientY;
+            if(evt.touches && evt.touches.length > 0) {
+                clientX = evt.touches[0].clientX; clientY = evt.touches[0].clientY;
+            }
+            return { x: (clientX - rect.left) / scale, y: (clientY - rect.top) / scale };
+        }
+
+        function handleTouchStart(e) { if(e.touches.length === 1) { e.preventDefault(); handleMouseDown(e); } }
+        function handleTouchMove(e) { if(e.touches.length === 1) { e.preventDefault(); handleMouseMove(e); } }
+
+        function handleMouseDown(e) {
+            if (!currentFile) return;
+
+            if (isSpaceDown) {
+                isPanning = true;
+                panStartX = e.clientX; 
+                panStartY = e.clientY;
+                const container = document.getElementById('canvas-container');
+                scrollStartX = container.scrollLeft; 
+                scrollStartY = container.scrollTop;
+                return;
+            }
+
+            stateBeforeAction = JSON.stringify(shapes); // Snapshot before modification
+            const pos = getMousePos(e);
+            
+            if (currentTool === 'select') {
+                // Check if clicking resize handles first
+                if (selectedShapeId) {
+                    const selShape = shapes.find(s => s.id === selectedShapeId);
+                    if (selShape && selShape.page === pageNum) {
+                        const handles = getResizeHandles(selShape);
+                        for (let key in handles) {
+                            const hx = handles[key].x; const hy = handles[key].y;
+                            const hs = HANDLE_SIZE / scale;
+                            if (pos.x >= hx - hs && pos.x <= hx + hs && pos.y >= hy - hs && pos.y <= hy + hs) {
+                                isResizing = true;
+                                resizeHandle = key;
+                                startX = pos.x; startY = pos.y;
+                                selShape.origX = selShape.x; selShape.origY = selShape.y;
+                                selShape.origW = selShape.w; selShape.origH = selShape.h;
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                let clickedShape = null;
+                const currentPageShapes = shapes.filter(s => s.page === pageNum);
+                for (let i = currentPageShapes.length - 1; i >= 0; i--) {
+                    const s = currentPageShapes[i];
+                    const rx = Math.min(s.x, s.x + s.w);
+                    const ry = Math.min(s.y, s.y + s.h);
+                    const rw = Math.abs(s.w);
+                    const rh = Math.abs(s.h);
+                    if (pos.x >= rx && pos.x <= rx + rw && pos.y >= ry && pos.y <= ry + rh) {
+                        clickedShape = s; break;
+                    }
+                }
+                
+                if (clickedShape) {
+                    selectedShapeId = clickedShape.id;
+                    isDrawing = true;
+                    startX = pos.x; startY = pos.y;
+                    clickedShape.dragStartX = clickedShape.x;
+                    clickedShape.dragStartY = clickedShape.y;
+                } else {
+                    selectedShapeId = null;
+                }
+                updatePropsUI();
+                redrawCanvas();
+            } else {
+                isDrawing = true;
+                startX = pos.x; startY = pos.y;
+                
+                let props = {};
+                if (currentTool === 'rect') props = getRectProps();
+                else if (currentTool === 'obfuscate') props = getObfuscateProps();
+                else if (currentTool === 'text') props = getTextProps();
+                
+                currentShape = {
+                    id: Date.now().toString(), type: currentTool,
+                    x: startX, y: startY, w: 0, h: 0,
+                    props: props, page: pageNum
+                };
+            }
+        }
+
+        function handleMouseMove(e) {
+            if (isPanning) {
+                const dx = e.clientX - panStartX;
+                const dy = e.clientY - panStartY;
+                const container = document.getElementById('canvas-container');
+                container.scrollLeft = scrollStartX - dx;
+                container.scrollTop = scrollStartY - dy;
+                return;
+            }
+
+            if (!isDrawing && !isResizing) return;
+            const pos = getMousePos(e);
+
+            if (currentTool === 'select' && selectedShapeId) {
+                const shape = shapes.find(s => s.id === selectedShapeId);
+                if (!shape) return;
+
+                if (isResizing) {
+                    const dx = pos.x - startX; 
+                    const dy = pos.y - startY;
+                    
+                    if (resizeHandle === 'tl') {
+                        shape.x = shape.origX + dx; shape.y = shape.origY + dy;
+                        shape.w = shape.origW - dx; shape.h = shape.origH - dy;
+                    } else if (resizeHandle === 'tr') {
+                        shape.y = shape.origY + dy;
+                        shape.w = shape.origW + dx; shape.h = shape.origH - dy;
+                    } else if (resizeHandle === 'bl') {
+                        shape.x = shape.origX + dx;
+                        shape.w = shape.origW - dx; shape.h = shape.origH + dy;
+                    } else if (resizeHandle === 'br') {
+                        shape.w = shape.origW + dx; shape.h = shape.origH + dy;
+                    }
+                    redrawCanvas();
+                } else if (isDrawing) {
+                    const dx = pos.x - startX; const dy = pos.y - startY;
+                    shape.x = shape.dragStartX + dx; shape.y = shape.dragStartY + dy;
+                    redrawCanvas();
+                }
+            } else if (currentShape) {
+                currentShape.w = pos.x - startX; currentShape.h = pos.y - startY;
+                redrawCanvas(); 
+            }
+        }
+
+        function handleMouseUp(e) {
+            if (isPanning) { isPanning = false; return; }
+            if (isResizing) { 
+                isResizing = false; resizeHandle = null; 
+                // Push undo state for resize
+                if (stateBeforeAction !== null && stateBeforeAction !== JSON.stringify(shapes)) {
+                    undoStack.push(stateBeforeAction);
+                    redoStack = []; updateUndoRedoUI();
+                }
+                stateBeforeAction = null;
+                return; 
+            }
+            if (!isDrawing) return;
+            isDrawing = false;
+            
+            if (currentTool !== 'select' && currentShape) {
+                let didAdd = false;
+                const minSize = 5;
+                if (Math.abs(currentShape.w) > minSize && Math.abs(currentShape.h) > minSize) {
+                    shapes.push({...currentShape}); didAdd = true;
+                } else if (currentTool === 'text' && !currentShape.props.repetitive) {
+                    currentShape.w = 200; currentShape.h = 50; 
+                    shapes.push({...currentShape}); didAdd = true;
+                }
+
+                if (didAdd) {
+                    if (stateBeforeAction !== null) {
+                        undoStack.push(stateBeforeAction);
+                        redoStack = []; updateUndoRedoUI();
+                    }
+                    const newId = currentShape.id;
+                    currentShape = null;
+                    stateBeforeAction = null;
+                    switchToSelectTool(newId);
+                } else {
+                    currentShape = null;
+                    stateBeforeAction = null;
+                    redrawCanvas();
+                }
+            } else if (currentTool === 'select' && stateBeforeAction !== null && stateBeforeAction !== JSON.stringify(shapes)) {
+                // Save state for shape moves
+                undoStack.push(stateBeforeAction);
+                redoStack = []; updateUndoRedoUI();
+                stateBeforeAction = null;
+            }
+            stateBeforeAction = null; // safety clear
+        }
+
+        // --- Rendering Engine ---
+        function getNorm(shape) {
+            // Normalizes shapes so they always render left-to-right, top-to-bottom even if drawn backwards
+            return {
+                ...shape,
+                x: shape.w < 0 ? shape.x + shape.w : shape.x,
+                y: shape.h < 0 ? shape.y + shape.h : shape.y,
+                w: Math.abs(shape.w),
+                h: Math.abs(shape.h)
+            };
+        }
+
+        function redrawCanvas() {
+            if (!baseImageData) return;
+            
+            ctx.putImageData(baseImageData, 0, 0);
+            const currentPageShapes = shapes.filter(s => s.page === pageNum);
+            
+            // Draw Regular Shapes and Effects
+            currentPageShapes.forEach(rawShape => {
+                const shape = getNorm(rawShape);
+                if (shape.type === 'remove') {
+                    ctx.fillStyle = 'white';
+                    ctx.fillRect(shape.x, shape.y, shape.w, shape.h);
+                } else if (shape.type === 'rect') {
+                    drawRect(ctx, shape);
+                } else if (shape.type === 'obfuscate') {
+                    if (shape.props.method === 'pixelate') applyPixelation(ctx, shape);
+                    else if (shape.props.method === 'blur') applyBlur(ctx, shape);
+                } else if (shape.type === 'text') {
+                    drawTextShape(ctx, shape);
+                }
+            });
+
+            // Handle Crop
+            const crops = currentPageShapes.filter(s => s.type === 'crop').map(s => getNorm(s));
+            if (crops.length > 0) {
+                ctx.save();
+                ctx.globalCompositeOperation = 'destination-in';
+                ctx.fillStyle = 'black';
+                ctx.beginPath();
+                crops.forEach(c => ctx.rect(c.x, c.y, c.w, c.h));
+                ctx.fill();
+                ctx.globalCompositeOperation = 'destination-over';
+                ctx.fillStyle = 'white';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.restore();
+            }
+
+            // Draw current drawing shape
+            if (currentShape) {
+                const shape = getNorm(currentShape);
+                if (shape.type === 'remove') {
+                    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+                    ctx.fillRect(shape.x, shape.y, shape.w, shape.h);
+                } else if (shape.type === 'crop') {
+                    drawDashedOutline(ctx, shape, 'rgba(0, 255, 0, 0.8)', 'rgba(0,255,0,0.1)');
+                } else if (shape.type === 'rect') {
+                    drawRect(ctx, shape);
+                } else if (shape.type === 'obfuscate') {
+                    drawDashedOutline(ctx, shape, 'rgba(0, 0, 255, 0.8)', 'rgba(0,0,255,0.1)');
+                } else if (shape.type === 'text') {
+                    drawTextShape(ctx, shape);
+                    drawDashedOutline(ctx, shape, 'rgba(150, 150, 150, 0.8)', 'transparent');
+                }
+            }
+
+            // Draw selection highlight
+            if (selectedShapeId && currentTool === 'select') {
+                const rawSelShape = shapes.find(s => s.id === selectedShapeId);
+                if (rawSelShape && rawSelShape.page === pageNum) {
+                    const selShape = getNorm(rawSelShape);
+                    
+                    ctx.fillStyle = '#007bff'; 
+                    const hSize = HANDLE_SIZE / scale;
+                    const handles = getResizeHandles(selShape);
+                    
+                    for (let key in handles) {
+                        ctx.fillRect(handles[key].x - hSize/2, handles[key].y - hSize/2, hSize, hSize);
+                    }
+                    ctx.setLineDash([]);
+                }
+            }
+        }
+
+        function getResizeHandles(shape) {
+            return {
+                tl: { x: shape.x, y: shape.y },
+                tr: { x: shape.x + shape.w, y: shape.y },
+                bl: { x: shape.x, y: shape.y + shape.h },
+                br: { x: shape.x + shape.w, y: shape.y + shape.h }
+            };
+        }
+
+        function drawDashedOutline(context, shape, strokeColor, fillColor) {
+            context.strokeStyle = strokeColor;
+            context.setLineDash([5, 5]); context.lineWidth = 2;
+            context.strokeRect(shape.x, shape.y, shape.w, shape.h);
+            context.setLineDash([]);
+            context.fillStyle = fillColor;
+            context.fillRect(shape.x, shape.y, shape.w, shape.h);
+        }
+
+        function drawRect(context, shape) {
+            context.save();
+            const p = shape.props;
+            
+            // Fill is strictly hex (opaque) for security.
+            context.fillStyle = p.fillCol;
+            context.fillRect(shape.x, shape.y, shape.w, shape.h);
+            
+            if (!p.strokeTrans) {
+                context.strokeStyle = hexToRgba(p.strokeCol, p.borderOpacity);
+                context.lineWidth = p.strokeWidth;
+                if (p.strokeDash === 'dashed') context.setLineDash([p.strokeWidth * 2, p.strokeWidth * 2]);
+                else if (p.strokeDash === 'dotted') context.setLineDash([p.strokeWidth, p.strokeWidth]);
+                else context.setLineDash([]); 
+                context.strokeRect(shape.x, shape.y, shape.w, shape.h);
+            }
+            context.restore();
+        }
+
+        function drawTextShape(context, shape) {
+            context.save();
+            const p = shape.props;
+            if (!p.text) { context.restore(); return; }
+
+            let processedText = p.text;
+            if (p.textCase === 'upper') processedText = processedText.toUpperCase();
+            else if (p.textCase === 'lower') processedText = processedText.toLowerCase();
+
+            // Process Multiline and RTL grouping
+            let lines = processedText.split('\n');
+            if (p.rtl) {
+                lines = lines.map(line => {
+                    // Strip and re-apply RLM to ensure clean canvas rendering regardless of input source
+                    return '\u202B' + line.replace(/\u200F/g, '').replace(/ /g, ' \u200F') + '\u202C';
+                });
+            }
+
+            context.fillStyle = hexToRgba(p.color, p.opacity);
+            
+            let fontString = '';
+            if (p.italic) fontString += 'italic ';
+            if (p.bold) fontString += 'bold ';
+            fontString += `${p.size}px ${p.font}`;
+            context.font = fontString;
+            
+            context.textAlign = p.align;
+            context.textBaseline = 'top';
+            context.direction = p.rtl ? 'rtl' : 'ltr';
+
+            const lineHeight = p.size * 1.2;
+
+            const drawDecorations = (x, y, width) => {
+                if (p.underline || p.strikethrough) {
+                    context.strokeStyle = hexToRgba(p.color, p.opacity);
+                    context.lineWidth = Math.max(1, p.size * 0.08);
+                    
+                    let adjustedX = x;
+                    if (p.align === 'center') adjustedX = x - width / 2;
+                    else if (p.align === 'right') adjustedX = x - width;
+
+                    if (p.underline) {
+                        context.beginPath();
+                        context.moveTo(adjustedX, y + p.size * 1.05);
+                        context.lineTo(adjustedX + width, y + p.size * 1.05);
+                        context.stroke();
+                    }
+                    if (p.strikethrough) {
+                        context.beginPath();
+                        context.moveTo(adjustedX, y + p.size * 0.5);
+                        context.lineTo(adjustedX + width, y + p.size * 0.5);
+                        context.stroke();
+                    }
+                }
+            };
+
+            if (p.repetitive) {
+                context.beginPath();
+                context.rect(shape.x, shape.y, shape.w, shape.h);
+                context.clip();
+
+                let maxLineWidth = 0;
+                lines.forEach(l => {
+                    const w = context.measureText(l).width;
+                    if(w > maxLineWidth) maxLineWidth = w;
+                });
+                const textWidth = Math.max(maxLineWidth, 10);
+                const textBlockHeight = lines.length * lineHeight;
+                
+                const stepX = textWidth + p.spacing;
+                const stepY = textBlockHeight + p.spacing;
+
+                const cx = shape.x + shape.w/2;
+                const cy = shape.y + shape.h/2;
+                
+                context.translate(cx, cy);
+                context.rotate(p.angle * Math.PI / 180);
+
+                const radius = Math.sqrt(shape.w*shape.w + shape.h*shape.h) / 2;
+                
+                for (let y = -radius - stepY; y < radius + stepY; y += stepY) {
+                    for (let x = -radius - stepX; x < radius + stepX; x += stepX) {
+                        lines.forEach((line, index) => {
+                            let drawX = x;
+                            if(p.align === 'center') drawX = x + textWidth/2;
+                            else if(p.align === 'right') drawX = x + textWidth;
+                            
+                            const lineY = y + (index * lineHeight);
+                            context.fillText(line, drawX, lineY);
+                            drawDecorations(drawX, lineY, context.measureText(line).width);
+                        });
+                    }
+                }
+            } else {
+                let x = shape.x;
+                if(p.align === 'center') x = shape.x + shape.w/2;
+                else if(p.align === 'right') x = shape.x + shape.w;
+                
+                lines.forEach((line, index) => {
+                    const lineY = shape.y + (index * lineHeight);
+                    context.fillText(line, x, lineY);
+                    drawDecorations(x, lineY, context.measureText(line).width);
+                });
+            }
+            context.restore();
+        }
+
+        function applyPixelation(context, shape) {
+            let x = Math.max(0, Math.floor(shape.x));
+            let y = Math.max(0, Math.floor(shape.y));
+            let w = Math.min(canvas.width - x, Math.floor(shape.w));
+            let h = Math.min(canvas.height - y, Math.floor(shape.h));
+            if (w <= 0 || h <= 0) return;
+
+            const size = parseInt(shape.props.size);
+            let imgData;
+            try { imgData = context.getImageData(x, y, w, h); } catch(e) { return; }
+
+            const data = imgData.data;
+            for (let by = 0; by < h; by += size) {
+                for (let bx = 0; bx < w; bx += size) {
+                    const pixelIdx = (by * w + bx) * 4;
+                    const r = data[pixelIdx], g = data[pixelIdx + 1], b = data[pixelIdx + 2], a = data[pixelIdx + 3];
+                    for (let cy = 0; cy < size; cy++) {
+                        if (by + cy >= h) break;
+                        for (let cx = 0; cx < size; cx++) {
+                            if (bx + cx >= w) break;
+                            const fillIdx = ((by + cy) * w + (bx + cx)) * 4;
+                            data[fillIdx] = r; data[fillIdx + 1] = g; data[fillIdx + 2] = b; data[fillIdx + 3] = a;
+                        }
+                    }
+                }
+            }
+            context.putImageData(imgData, x, y);
+        }
+
+        function applyBlur(context, shape) {
+            let x = Math.max(0, Math.floor(shape.x));
+            let y = Math.max(0, Math.floor(shape.y));
+            let w = Math.min(canvas.width - x, Math.floor(shape.w));
+            let h = Math.min(canvas.height - y, Math.floor(shape.h));
+            if (w <= 0 || h <= 0) return;
+
+            const tCanvas = document.createElement('canvas');
+            tCanvas.width = w; tCanvas.height = h;
+            const tCtx = tCanvas.getContext('2d');
+            
+            try {
+                tCtx.putImageData(context.getImageData(x, y, w, h), 0, 0);
+                context.save();
+                context.filter = `blur(${shape.props.size / 2}px)`;
+                context.drawImage(tCanvas, x, y);
+                context.restore();
+            } catch(e) { console.warn("Blur failed, possibly cross-origin image", e); }
+        }
+
+        // --- Action Handlers & Undo/Redo ---
+        function clearCurrentPage() {
+            if (!currentFile) return;
+            stateBeforeAction = JSON.stringify(shapes);
+            shapes = shapes.filter(s => s.page !== pageNum);
+            selectedShapeId = null;
+            
+            undoStack.push(stateBeforeAction);
+            redoStack = []; stateBeforeAction = null;
+            
+            updateUndoRedoUI();
+            updatePropsUI();
+            redrawCanvas();
+        }
+
+        function deleteSelectedShape() {
+            if (!selectedShapeId) return;
+            stateBeforeAction = JSON.stringify(shapes);
+            shapes = shapes.filter(s => s.id !== selectedShapeId);
+            selectedShapeId = null;
+            
+            undoStack.push(stateBeforeAction);
+            redoStack = []; stateBeforeAction = null;
+            
+            updateUndoRedoUI();
+            updatePropsUI();
+            redrawCanvas();
+        }
+
+        function updateSelectedShape() {
+            if (!selectedShapeId) return;
+            const shape = shapes.find(s => s.id === selectedShapeId);
+            if (!shape) return;
+
+            if (shape.type === 'rect') shape.props = getRectProps();
+            else if (shape.type === 'obfuscate') shape.props = getObfuscateProps();
+            else if (shape.type === 'text') shape.props = getTextProps();
+            
+            redrawCanvas();
+        }
+
+        function changeShapeType(newType) {
+            if (selectedShapeId) {
+                const shape = shapes.find(s => s.id === selectedShapeId);
+                if (!shape || shape.type === newType) return;
+                
+                stateBeforeAction = JSON.stringify(shapes);
+                shape.type = newType;
+                if (newType === 'rect') {
+                    shape.props = { fillCol: '#000000', strokeCol: '#ff0000', strokeTrans: true, borderOpacity: 100, strokeWidth: 2, strokeDash: 'solid' };
+                } else {
+                    shape.props = { method: 'pixelate', size: 23 };
+                }
+                undoStack.push(stateBeforeAction);
+                redoStack = []; updateUndoRedoUI(); stateBeforeAction = null;
+                
+                updatePropsUI();
+                redrawCanvas();
+            } else if (currentTool === 'rect' || currentTool === 'obfuscate') {
+                switchToSelectTool(null, newType);
+            }
+        }
+
+        function undoLastAction() {
+            if (undoStack.length === 0) return;
+            redoStack.push(JSON.stringify(shapes));
+            shapes = JSON.parse(undoStack.pop());
+            selectedShapeId = null;
+            updateUndoRedoUI();
+            updatePropsUI();
+            redrawCanvas();
+        }
+
+        function redoLastAction() {
+            if (redoStack.length === 0) return;
+            undoStack.push(JSON.stringify(shapes));
+            shapes = JSON.parse(redoStack.pop());
+            selectedShapeId = null;
+            updateUndoRedoUI();
+            updatePropsUI();
+            redrawCanvas();
+        }
+
+        function updateUndoRedoUI() {
+            if (ui.btnUndo) ui.btnUndo.disabled = undoStack.length === 0;
+            if (ui.btnRedo) ui.btnRedo.disabled = redoStack.length === 0;
+        }
+
+        // --- Properties & State Management ---
+        function getRectProps() {
+            return {
+                fillCol: document.getElementById('rect-fill-color').value,
+                strokeCol: document.getElementById('rect-border-color').value,
+                strokeTrans: document.getElementById('rect-border-transparent').checked,
+                borderOpacity: parseInt(document.getElementById('rect-border-opacity-num').value),
+                strokeWidth: parseInt(document.getElementById('rect-border-width-num').value),
+                strokeDash: document.getElementById('rect-border-style').value
+            };
+        }
+        function getObfuscateProps() {
+            return {
+                method: document.getElementById('obfuscate-method').value,
+                size: parseInt(document.getElementById('obfuscate-size-num').value)
+            };
+        }
+        function getTextProps() {
+            return {
+                text: document.getElementById('text-content').value,
+                font: document.getElementById('text-font').value,
+                size: parseInt(document.getElementById('text-size').value),
+                color: document.getElementById('text-color').value,
+                opacity: parseInt(document.getElementById('text-opacity-num').value),
+                align: document.getElementById('text-align').value,
+                repetitive: document.getElementById('text-repetitive').checked,
+                spacing: parseInt(document.getElementById('text-spacing-num').value),
+                angle: parseInt(document.getElementById('text-angle-num').value),
+                rtl: document.getElementById('text-rtl').checked,
+                bold: document.getElementById('btn-style-bold').classList.contains('active'),
+                italic: document.getElementById('btn-style-italic').classList.contains('active'),
+                underline: document.getElementById('btn-style-underline').classList.contains('active'),
+                strikethrough: document.getElementById('btn-style-strikethrough').classList.contains('active'),
+                textCase: document.getElementById('text-case').value
+            };
+        }
+
+        function updatePropsUI() {
+            const redactionTypeContainer = document.getElementById('props-redaction-type');
+            if (redactionTypeContainer) redactionTypeContainer.classList.add('hidden');
+            
+            ui.propsGeneral.classList.add('hidden');
+            ui.propsRect.classList.add('hidden');
+            ui.propsObfuscate.classList.add('hidden');
+            ui.propsText.classList.add('hidden');
+            document.getElementById('delete-rect-btn').classList.add('hidden');
+            document.getElementById('delete-obfuscate-btn').classList.add('hidden');
+            document.getElementById('delete-text-btn').classList.add('hidden');
+
+            if (currentTool === 'rect' || currentTool === 'obfuscate') {
+                if (redactionTypeContainer) {
+                    redactionTypeContainer.classList.remove('hidden');
+                    redactionTypeContainer.classList.add('flex');
+                    if (currentTool === 'rect') {
+                        document.getElementById('type-btn-rect').classList.add('bg-blue-100', 'text-blue-700', 'border-blue-500');
+                        document.getElementById('type-btn-obfuscate').classList.remove('bg-blue-100', 'text-blue-700', 'border-blue-500');
+                    } else {
+                        document.getElementById('type-btn-obfuscate').classList.add('bg-blue-100', 'text-blue-700', 'border-blue-500');
+                        document.getElementById('type-btn-rect').classList.remove('bg-blue-100', 'text-blue-700', 'border-blue-500');
+                    }
+                }
+                
+                if (currentTool === 'rect') {
+                    ui.propsRect.classList.remove('hidden'); ui.propsRect.classList.add('flex');
+                } else {
+                    ui.propsObfuscate.classList.remove('hidden'); ui.propsObfuscate.classList.add('flex');
+                }
+            } else if (currentTool === 'text') {
+                ui.propsText.classList.remove('hidden'); ui.propsText.classList.add('flex');
+            } else if (currentTool === 'select' && selectedShapeId) {
+                const shape = shapes.find(s => s.id === selectedShapeId);
+                if (shape) {
+                    if (shape.type === 'rect' || shape.type === 'obfuscate') {
+                        if (redactionTypeContainer) {
+                            redactionTypeContainer.classList.remove('hidden');
+                            redactionTypeContainer.classList.add('flex');
+                            if (shape.type === 'rect') {
+                                document.getElementById('type-btn-rect').classList.add('bg-blue-100', 'text-blue-700', 'border-blue-500');
+                                document.getElementById('type-btn-obfuscate').classList.remove('bg-blue-100', 'text-blue-700', 'border-blue-500');
+                            } else {
+                                document.getElementById('type-btn-obfuscate').classList.add('bg-blue-100', 'text-blue-700', 'border-blue-500');
+                                document.getElementById('type-btn-rect').classList.remove('bg-blue-100', 'text-blue-700', 'border-blue-500');
+                            }
+                        }
+                    }
+
+                    if (shape.type === 'rect') {
+                        ui.propsRect.classList.remove('hidden'); ui.propsRect.classList.add('flex');
+                        document.getElementById('rect-fill-color').value = shape.props.fillCol;
+                        document.getElementById('rect-border-color').value = shape.props.strokeCol;
+                        document.getElementById('rect-border-transparent').checked = shape.props.strokeTrans;
+                        document.getElementById('rect-border-opacity').value = shape.props.borderOpacity || 100;
+                        document.getElementById('rect-border-opacity-num').value = shape.props.borderOpacity || 100;
+                        document.getElementById('rect-border-width').value = shape.props.strokeWidth;
+                        document.getElementById('rect-border-width-num').value = shape.props.strokeWidth || 2;
+                        document.getElementById('rect-border-style').value = shape.props.strokeDash;
+                        document.getElementById('delete-rect-btn').classList.remove('hidden');
+                    } else if (shape.type === 'obfuscate') {
+                        ui.propsObfuscate.classList.remove('hidden'); ui.propsObfuscate.classList.add('flex');
+                        document.getElementById('obfuscate-method').value = shape.props.method;
+                        document.getElementById('obfuscate-size').value = shape.props.size;
+                        document.getElementById('obfuscate-size-num').value = shape.props.size;
+                        document.getElementById('delete-obfuscate-btn').classList.remove('hidden');
+                    } else if (shape.type === 'text') {
+                        ui.propsText.classList.remove('hidden'); ui.propsText.classList.add('flex');
+                        document.getElementById('text-content').value = shape.props.text || '';
+                        document.getElementById('text-font').value = shape.props.font;
+                        document.getElementById('text-size').value = shape.props.size;
+                        document.getElementById('text-color').value = shape.props.color;
+                        document.getElementById('text-opacity').value = shape.props.opacity || 100;
+                        document.getElementById('text-opacity-num').value = shape.props.opacity || 100;
+                        document.getElementById('text-align').value = shape.props.align || 'left';
+                        document.getElementById('text-case').value = shape.props.textCase || 'none';
+                        
+                        document.getElementById('text-rtl').checked = shape.props.rtl;
+                        document.getElementById('text-content').dir = shape.props.rtl ? 'rtl' : 'ltr';
+                        enforceRtlText(document.getElementById('text-content'));
+
+                        document.getElementById('btn-style-bold').classList.toggle('active', shape.props.bold);
+                        document.getElementById('btn-style-italic').classList.toggle('active', shape.props.italic);
+                        document.getElementById('btn-style-underline').classList.toggle('active', shape.props.underline);
+                        document.getElementById('btn-style-strikethrough').classList.toggle('active', shape.props.strikethrough);
+
+                        document.getElementById('text-repetitive').checked = shape.props.repetitive;
+                        document.getElementById('text-spacing').value = shape.props.spacing || 20;
+                        document.getElementById('text-spacing-num').value = shape.props.spacing || 20;
+                        document.getElementById('text-angle').value = shape.props.angle || 0;
+                        document.getElementById('text-angle-num').value = shape.props.angle || 0;
+                        
+                        document.getElementById('text-rtl').checked = shape.props.rtl;
+                        document.getElementById('text-content').dir = shape.props.rtl ? 'rtl' : 'ltr';
+                        document.getElementById('text-repetitive-options').style.display = shape.props.repetitive ? 'flex' : 'none';
+                        
+                        document.getElementById('delete-text-btn').classList.remove('hidden');
+                    } else {
+                        ui.propsGeneral.classList.remove('hidden');
+                        ui.propsGeneral.innerHTML = `Selected: ${shape.type === 'crop'? 'Keep Area' : 'Remove Area'}<br><button class="btn btn-danger mt-2" onclick="deleteSelectedShape()">Delete Area (Del)</button>`;
+                    }
+                }
+            } else {
+                ui.propsGeneral.classList.remove('hidden');
+                ui.propsGeneral.innerHTML = "Select a tool or an existing shape to see its properties here.";
+            }
+        }
+
+        // --- Templates (YAML Export/Import) ---
+        function saveTemplate() {
+            if (shapes.length === 0) {
+                alert("No items to save. Please draw regions or add text first.");
+                return;
+            }
+            
+            // Clean up runtime properties
+            const cleanShapes = shapes.map(s => {
+                const { dragStartX, dragStartY, origX, origY, origW, origH, ...clean } = s;
+                return clean;
+            });
+
+            try {
+                const yamlStr = jsyaml.dump(cleanShapes, { indent: 2, noCompatMode: true });
+                const blob = new Blob([yamlStr], { type: 'text/yaml' });
+                const url = URL.createObjectURL(blob);
+                
+                const link = document.createElement('a');
+                link.download = `pii-template-${Date.now()}.yaml`;
+                link.href = url;
+                link.click();
+                URL.revokeObjectURL(url);
+            } catch (e) {
+                console.error(e);
+                alert("Failed to export template.");
+            }
+        }
+
+        function loadTemplate(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                try {
+                    const loadedShapes = jsyaml.load(event.target.result);
+                    if (Array.isArray(loadedShapes)) {
+                        stateBeforeAction = JSON.stringify(shapes);
+                        
+                        // Give loaded shapes new unique IDs to prevent conflict if appended later
+                        const newShapes = loadedShapes.map(s => ({
+                            ...s,
+                            id: Date.now().toString() + Math.random().toString(36).substring(2, 9)
+                        }));
+                        
+                        shapes = newShapes; // Overwrite current template (as typical for templates)
+                        undoStack.push(stateBeforeAction);
+                        redoStack = []; 
+                        stateBeforeAction = null;
+                        
+                        selectedShapeId = null;
+                        updateUndoRedoUI();
+                        switchToSelectTool(); // redraws and updates props
+                    } else {
+                        throw new Error("Invalid template format.");
+                    }
+                } catch (err) {
+                    console.error(err);
+                    alert("Failed to parse YAML template. Ensure it is a valid template file.");
+                }
+                
+                // reset input so the same file can be loaded again if needed
+                document.getElementById('template-upload').value = ''; 
+            };
+            reader.readAsText(file);
+        }
+
+        // --- Downloading ---
+        async function handleDownload() {
+            if (!currentFile) return;
+            
+            const format = ui.formatSelect.value;
+            const quality = parseFloat(ui.qualitySlider.value);
+            
+            ui.btnExecuteDownload.disabled = true;
+            ui.btnExecuteDownload.innerHTML = `<i data-lucide="loader" class="w-4 h-4 animate-spin"></i> Processing...`;
+            lucide.createIcons();
+
+            try {
+                if (format === 'pdf') {
+                    await downloadAsPdf(quality);
+                } else {
+                    const tmpSel = selectedShapeId;
+                    selectedShapeId = null;
+                    redrawCanvas();
+                    
+                    const dataUrl = canvas.toDataURL(`image/${format}`, quality);
+                    
+                    selectedShapeId = tmpSel;
+                    redrawCanvas();
+
+                    const link = document.createElement('a');
+                    link.download = `redacted_document.${format}`;
+                    link.href = dataUrl;
+                    link.click();
+                }
+            } catch(e) {
+                console.error(e);
+                alert("Error during download.");
+            } finally {
+                ui.btnExecuteDownload.disabled = false;
+                ui.btnExecuteDownload.innerHTML = `Download Now`;
+                ui.modal.style.display = 'none';
+            }
+        }
+
+        async function downloadAsPdf(quality) {
+            let pdfOut = null;
+            let pagesToExport = [];
+            
+            if (isPdf) {
+                const pagesInput = document.getElementById('download-pages').value.trim().toLowerCase();
+                if (pagesInput === '' || pagesInput === 'all') {
+                    for (let i = 1; i <= pdfDoc.numPages; i++) pagesToExport.push(i);
+                } else {
+                    const parts = pagesInput.split(',');
+                    parts.forEach(part => {
+                        const range = part.split('-');
+                        if (range.length === 2) {
+                            let start = parseInt(range[0]);
+                            let end = parseInt(range[1]);
+                            if (!isNaN(start) && !isNaN(end)) {
+                                for (let i = Math.min(start, end); i <= Math.max(start, end); i++) {
+                                    if (i >= 1 && i <= pdfDoc.numPages) pagesToExport.push(i);
+                                }
+                            }
+                        } else {
+                            let p = parseInt(part);
+                            if (!isNaN(p) && p >= 1 && p <= pdfDoc.numPages) pagesToExport.push(p);
+                        }
+                    });
+                }
+                if (pagesToExport.length === 0) {
+                    alert("Invalid page range. Exporting all pages.");
+                    for (let i = 1; i <= pdfDoc.numPages; i++) pagesToExport.push(i);
+                }
+                // Remove duplicates and sort numerically
+                pagesToExport = [...new Set(pagesToExport)].sort((a,b) => a-b);
+            } else {
+                pagesToExport = [1];
+            }
+            
+            const offCanvas = document.createElement('canvas');
+            const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+            for (let i = 0; i < pagesToExport.length; i++) {
+                let p = pagesToExport[i];
+                let imgDataUrl;
+                let pw, ph;
+                
+                if (isPdf) {
+                    const page = await pdfDoc.getPage(p);
+                    const viewport = page.getViewport({scale: 2.0}); 
+                    offCanvas.width = viewport.width; offCanvas.height = viewport.height;
+                    pw = viewport.width; ph = viewport.height;
+                    
+                    await page.render({canvasContext: offCtx, viewport: viewport}).promise;
+                    
+                    const coordScale = 2.0 / 1.5;
+
+                    const scaledShapes = shapes.filter(s => s.page === p).map(s => {
+                        const norm = getNorm(s);
+                        return {
+                            ...norm,
+                            x: norm.x * coordScale, y: norm.y * coordScale,
+                            w: norm.w * coordScale, h: norm.h * coordScale,
+                            props: { ...norm.props, 
+                                     size: norm.props.size ? norm.props.size * coordScale : undefined,
+                                     strokeWidth: norm.props.strokeWidth ? norm.props.strokeWidth * coordScale : undefined,
+                                     spacing: norm.props.spacing ? norm.props.spacing * coordScale : undefined
+                                   }
+                        };
+                    });
+
+                    scaledShapes.forEach(shape => {
+                        if (shape.type === 'remove') {
+                            offCtx.fillStyle = 'white';
+                            offCtx.fillRect(shape.x, shape.y, shape.w, shape.h);
+                        } else if (shape.type === 'rect') {
+                            drawRect(offCtx, shape);
+                        } else if (shape.type === 'obfuscate') {
+                            if (shape.props.method === 'pixelate') applyPixelation(offCtx, shape);
+                            else applyBlur(offCtx, shape);
+                        } else if (shape.type === 'text') {
+                            drawTextShape(offCtx, shape);
+                        }
+                    });
+
+                    const crops = scaledShapes.filter(s => s.type === 'crop');
+                    if (crops.length > 0) {
+                        offCtx.save();
+                        offCtx.globalCompositeOperation = 'destination-in';
+                        offCtx.fillStyle = 'black';
+                        offCtx.beginPath();
+                        crops.forEach(c => offCtx.rect(c.x, c.y, c.w, c.h));
+                        offCtx.fill();
+                        offCtx.globalCompositeOperation = 'destination-over';
+                        offCtx.fillStyle = 'white';
+                        offCtx.fillRect(0, 0, offCanvas.width, offCanvas.height);
+                        offCtx.restore();
+                    }
+                    
+                    imgDataUrl = offCanvas.toDataURL('image/jpeg', quality);
+                } else {
+                    const tmpSel = selectedShapeId;
+                    selectedShapeId = null;
+                    redrawCanvas();
+                    
+                    imgDataUrl = canvas.toDataURL('image/jpeg', quality);
+                    pw = canvas.width; ph = canvas.height;
+                    
+                    selectedShapeId = tmpSel;
+                    redrawCanvas();
+                }
+
+                const orientation = pw > ph ? 'l' : 'p';
+                if (!pdfOut) {
+                    pdfOut = new jsPDF({ orientation: orientation, unit: 'px', format: [pw, ph] });
+                } else {
+                    pdfOut.addPage([pw, ph], orientation);
+                }
+
+                pdfOut.addImage(imgDataUrl, 'JPEG', 0, 0, pw, ph, undefined, 'FAST');
+            }
+            
+            pdfOut.save('redacted_document.pdf');
+        }
+    </script>
+</body>
+</html>
